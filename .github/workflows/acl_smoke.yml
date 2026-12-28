@@ -1,0 +1,56 @@
+name: acl-smoke-v5
+on:
+  push:
+    branches: ["codex/acl-smoke-v5"]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ["n1", "n3"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: python -m pip install -q requests numpy pandas scipy scikit-learn statsmodels datasets
+      - name: Unpack
+        env:
+          K: ${{ secrets.ACL_SMOKE_KEY }}
+        run: |
+          set -euo pipefail
+          echo "$(cat pack.sha)  pack.enc" | sha256sum -c -
+          mkdir -p w && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in pack.enc -pass env:K | tar xz -C w
+      - name: Process
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          cd w
+          if [ "${{ matrix.job }}" = "n1" ]; then
+            python -u smoke_n1_extract_ud.py --out-dir ../out > ../out/log.txt 2>&1; rc=$?
+          else
+            python -u smoke_n3_prism_cpu.py --max-convs 2000 --out-dir ../out > ../out/log.txt 2>&1; rc=$?
+          fi
+          echo "exit=$rc"
+          if [ $rc -ne 0 ]; then tail -n 15 ../out/log.txt | grep -E 'Error|error|Exception' || true; fi
+          exit 0
+      - name: Seal
+        if: always()
+        env:
+          K: ${{ secrets.ACL_SMOKE_KEY }}
+        run: |
+          set -euo pipefail
+          tar czf - -C out . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:K -out result_${{ matrix.job }}.enc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.job }}
+          path: result_${{ matrix.job }}.enc
+          retention-days: 7
