@@ -1,0 +1,55 @@
+name: Orchestrator acl-r9-cpu-precheck-20261231c
+on:
+  push:
+    branches: ["codex/acl-r9-cpu-precheck-20261231c"]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        batch: ["nec-q000", "nec-q005", "nec-q012", "nec-q017", "nec-q022", "nec-q028", "nec-q034", "nec-q040", "nec-q045", "nec-q051", "nec-q056", "nec-q063", "nec-q068", "nec-q074", "nec-q079", "nec-q086", "nec-q091", "uf-q001", "uf-q006", "uf-q012", "uf-q018", "uf-q023", "uf-q029", "uf-q034", "uf-q039", "uf-q045", "uf-q050", "uf-q055", "uf-q061", "uf-q067", "uf-q072", "uf-q078", "uf-q083", "uf-q088", "uf-q094", "uf-q099", "uf-q104", "uf-q110", "uf-q116", "uf-q121", "uf-q127", "uf-q132", "uf-q138", "uf-q143", "uf-q148", "uf-q153", "uf-q160", "uf-q165", "uf-q170", "uf-q176", "uf-q181", "uf-q187"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Python dependencies
+        run: python -m pip install -q numpy==2.5.5 pandas==3.1.2 pyarrow==22.0.0 huggingface_hub==1.13.0 scikit-learn==1.8.0 transformers==5.7.0
+      - name: Unpack
+        env:
+          MVP_ARTIFACT_KEY: ${{ secrets.MVP_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          echo "78a7dc43e6661b59b33440a58e039ac56f4441ee7e5c5eb7265c6e3e05f5e80f  pack.enc" | sha256sum -c -
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in pack.enc -pass env:MVP_ARTIFACT_KEY | tar xz
+      - name: Process
+        run: |
+          set -euo pipefail
+          export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+          export GHA_ORCH_CPUS=4
+          export GHA_ORCH_SOLVER_BUDGET_S=3000
+          export GHA_ORCH_RUNS_PER_JOB=1
+          mkdir -p out
+          test "${GITHUB_RUN_ATTEMPT:-1}" = "1"
+          python -u worker.py ${{ matrix.batch }}
+      - name: Seal
+        if: always()
+        env:
+          MVP_ARTIFACT_KEY: ${{ secrets.MVP_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          tar czf - out | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:MVP_ARTIFACT_KEY -out result.enc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multi-${{ matrix.batch }}
+          path: result.enc
+          retention-days: 7
